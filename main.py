@@ -152,7 +152,8 @@ def process_wiki_dump():
                             title = title.strip()
                             
                             categories = RE_CATEGORY.findall(wikitext)
-                            pagelinks = RE_LINK_DIRECT.findall(wikitext) + [m for m in RE_LINK_PIPED.findall(wikitext)]
+                            all_links = RE_LINK_DIRECT.findall(wikitext) + [m for m in RE_LINK_PIPED.findall(wikitext)]
+                            pagelinks = all_links[:8]
                             images = RE_IMAGE.findall(wikitext)
 
                             all_associated_terms = list(
