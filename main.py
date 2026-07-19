@@ -148,9 +148,22 @@ def process_wiki_dump():
                     wikitext = get_node_text(elem, "text")
 
                     if title and wikitext:
-                        if not wikitext.strip().lower().startswith("#redirect"):
-                            title = title.strip()
+                        # 1. Skip redirects
+                            if wikitext.strip().lower().startswith("#redirect"):
+                                continue
                             
+                            # 2. Skip "List of..." and "Year" articles
+                            if title.startswith("List of") or title.startswith("Timeline of"):
+                                continue
+                            if re.match(r"^[0-9]{4}( in |$)", title): # Skips "1994" or "1994 in music"
+                                continue
+
+                            summary = extract_clean_summary(wikitext)
+
+                            # 3. Skip articles that are too short to be interesting
+                            if len(summary) < 120:
+                                continue
+                                                                            
                             categories = RE_CATEGORY.findall(wikitext)
                             all_links = RE_LINK_DIRECT.findall(wikitext) + [m for m in RE_LINK_PIPED.findall(wikitext)]
                             pagelinks = all_links[:8]
