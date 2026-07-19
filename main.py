@@ -7,6 +7,7 @@ import urllib.request
 import sys
 import urllib.parse
 import os
+import mwparserfromhell # Added this back for perfect text cleaning
 
 # --- CONFIGURATION ---
 WIKI_DUMP_URL = "https://dumps.wikimedia.org/simplewiki/latest/simplewiki-latest-pages-articles-multistream.xml.bz2"
@@ -49,18 +50,25 @@ def get_node_text(element, tag_name):
             return result
     return None
 
-def clean_paragraph(text: str) -> str:
-    """Safely cleans wiki markup from just the extracted summary paragraph."""
-    if not text: return ""
-    text = re.sub(r'<ref[^>]*>.*?</ref>', '', text, flags=re.DOTALL)
-    text = re.sub(r'<ref[^>]*/>', '', text)
-    text = re.sub(r'', '', text, flags=re.DOTALL)
-    text = re.sub(r'\{\{[^{}]*\}\}', '', text) 
-    text = re.sub(r'\{\{[^{}]*\}\}', '', text)
-    text = RE_LINK_PIPED.sub(r'\1', text)
-    text = RE_LINK_DIRECT.sub(r'\1', text)
-    text = re.sub(r"'''?", "", text)
-    return text.strip()
+def extract_clean_summary(wikitext: str) -> str:
+    """Uses a true AST parser to remove infoboxes, tables, and nested templates safely."""
+    if not wikitext: return "Tap to read full article..."
+    
+    try:
+        # Strip all complex mediawiki code (infoboxes, tables, etc)
+        parsed = mwparserfromhell.parse(wikitext)
+        clean_text = parsed.strip_code().strip()
+        
+        # Now that the text is clean, grab the first real paragraph
+        paragraphs = [p.strip() for p in clean_text.split("\n") if len(p.strip()) > 50]
+        
+        if not paragraphs:
+            return "Tap to read full article..."
+            
+        summary = paragraphs[0][:400]
+        return summary
+    except Exception:
+        return "Tap to read full article..."
 
 def clean_category_name(name: str) -> str:
     name = name.split("|")[0]
@@ -123,12 +131,16 @@ def process_wiki_dump():
     article_counter = 0
 
     with bz2.BZ2File(WIKI_DUMP_PATH, "rb") as xml_file:
-        context = ET.iterparse(xml_file, events=("end",))
+        # MODIFICATION: Capture "start" events to grab the root node
+        context = ET.iterparse(xml_file, events=("start", "end"))
+        
+        # Grab the root node immediately so we can clear it during the loop
+        _, root = next(context)
 
         for event, elem in context:
             clean_tag = elem.tag.split('}')[-1]
 
-            if clean_tag == "page":
+            if event == "end" and clean_tag == "page":
                 ns = get_node_text(elem, "ns")
                 
                 if ns == "0":
@@ -147,17 +159,9 @@ def process_wiki_dump():
                                 set([clean_category_name(c) for c in categories] + 
                                     [clean_category_name(l) for l in pagelinks])
                             )
-
-                            paragraphs = [
-                                p.strip() for p in wikitext.split("\n")
-                                if p.strip() and not p.strip().startswith(("{", "|", "[", "==", "<"))
-                            ]
                             
-                            raw_summary = paragraphs[0] if paragraphs else ""
-                            summary = clean_paragraph(raw_summary)[:400]
-                            
-                            if len(summary) < 10:
-                                summary = "Tap to read full article..."
+                            # MODIFICATION: Replaced buggy Regex with robust parser
+                            summary = extract_clean_summary(wikitext)
 
                             image_url = generate_image_uri(images[0]) if images else None
                             encoded_title = urllib.parse.quote(title.replace(" ", "_"))
@@ -206,8 +210,9 @@ def process_wiki_dump():
                             except sqlite3.Error:
                                 pass
 
-                # THE REAL FIX: Only clear the node memory AFTER the full page has been evaluated
+                # MODIFICATION: Clear the element AND the root to prevent Memory Leaks
                 elem.clear()
+                root.clear()
 
     conn.commit()
     print(f"\n[+] Processing complete! Total valid articles stored: {article_counter}")
